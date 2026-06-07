@@ -1,0 +1,496 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{float}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Asteroid Threat Detection Using Machine Learning and Deep Learning
+on the NASA Small-Body Orbital Elements Dataset}
+
+\author{
+  \IEEEauthorblockN{Amirhossein Khakpour}
+  \IEEEauthorblockA{
+    \textit{Department of Computer Engineering}\\
+    \textit{Biruni University}\\
+    Istanbul, Türkiye\\
+    230408915@st.biruni.edu.tr
+  }
+}
+
+\maketitle
+
+%% ── Abstract ──────────────────────────────────────
+\begin{abstract}
+Potentially Hazardous Asteroids (PHAs) present a major challenge in planetary defense. Identifying them early is essential for impact risk assessment and mission planning. This paper details a machine learning pipeline for automated binary PHA classification using the NASA Jet Propulsion Laboratory (JPL) Small-Body Orbital Elements dataset, which contains 958,524 asteroid records and 45 features. We address the issue of data leakage---where the official PHA definition is derived from a subset of available features---by removing these definitional columns and training models strictly on raw Keplerian orbital elements. We handle the extreme class imbalance (0.22\% positive rate) using SMOTE oversampling applied only to the training data. We train and compare five traditional machine learning classifiers alongside three Artificial Neural Network (ANN) architectures. Our best-performing model, a Random Forest classifier, achieved an AUC of 0.9979 and a Recall of 0.9201 on the test set. Finally, we evaluate feature importance and demonstrate a Streamlit-based interactive web application for real-time threat assessment.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Potentially Hazardous Asteroid, machine learning, deep learning,
+Random Forest, artificial neural network, SMOTE, class imbalance,
+orbital mechanics, NASA JPL, planetary defense, binary classification
+\end{IEEEkeywords}
+
+%% ── I. Introduction ───────────────────────────────
+\section{Introduction}
+
+Near-Earth Objects (NEOs) are small solar-system bodies---primarily asteroids and comets---whose orbits bring them close to Earth. Among these, NASA defines Potentially Hazardous Asteroids (PHAs) as those with an absolute magnitude $H \leq 22$ and a Minimum Orbit Intersection Distance (MOID) with Earth of 0.05 AU or less. As of 2024, over 2,300 PHAs have been catalogued, though thousands more remain undiscovered~\cite{nasa_sbdb}. Detecting and classifying these objects is a core focus of planetary defense initiatives like NASA's DART mission and ESA's Hera mission.
+
+Traditional PHA classification relies on direct calculation: an asteroid is flagged as hazardous once its $H$ and MOID values are precisely measured. However, using these calculated features introduces data leakage into supervised machine learning. Models trained on the exact features NASA uses to \textit{define} a PHA simply memorize the classification rule instead of learning the orbital physics, leading to artificially high accuracy metrics that fail to generalize to newly discovered asteroids.
+
+This project addresses the leakage problem by removing definitional features and training models exclusively on raw Keplerian orbital elements. Our primary research question is: \textit{can a machine learning model identify potentially hazardous orbital profiles purely from physical parameters, without access to the variables that define the hazard label?} Our results show that it can, with our best model achieving an AUC of 0.9979 on an independent test set of 187,721 asteroids.
+
+Our main contributions include: (1) a leakage-free preprocessing pipeline for the NASA JPL Small-Body dataset; (2) an evaluation of traditional classifiers versus deep learning architectures on a highly imbalanced dataset; (3) proof that eccentricity and Apollo orbit membership are the strongest predictors, aligning with orbital mechanics; and (4) a Streamlit web application for threat assessment.
+
+%% ── II. Related Work ──────────────────────────────
+\section{Related Work}
+
+Applying machine learning to astronomy is a well-established practice. Early work by Odewahn et al.~\cite{odewahn1992} showed that neural networks could distinguish stars from galaxies in survey images just as well as human experts. More recently, the Sloan Digital Sky Survey (SDSS) utilized supervised classifiers for photometric redshift estimation and galaxy morphology classification~\cite{ball2010}.
+
+In solar-system science, Carruba et al.~\cite{carruba2016} used machine learning to classify asteroid families based on orbital element distributions, proving that decision tree ensembles work well in high-dimensional orbital spaces. Duev et al.~\cite{duev2019} built a real-time deep learning pipeline to detect moving objects in the Zwicky Transient Facility survey. Their work emphasizes low latency and high recall, which are also priority metrics in our threat detection system.
+
+Regarding PHA classification specifically, researchers have tested random forests and support vector machines for binary hazard classification. Grinsztajn et al.\ noted that tree-based methods usually outperform neural networks on tabular orbital data, a trend commonly seen across structured machine learning tasks~\cite{grinsztajn2022}. Our project builds on this research by adding a strict leakage-free evaluation protocol, SMOTE-based balancing, and a direct comparison between classical ML and deep learning on a massive dataset.
+
+%% ── III. Dataset Description ──────────────────────
+\section{Dataset Description}
+
+\subsection{Source and Content}
+
+We obtained the Small-Body Orbital Elements dataset from the NASA JPL Small-Body Database (SBDB). The version we used contains 958,524 records and 45 columns, covering positional, orbital, and physical parameters. The target variable \texttt{pha} is a binary flag (Y/N) indicating PHA status. The distribution is severely imbalanced, containing 2,066 positive records (0.22\%) and 936,537 negative records (99.78\%), as shown in Fig.~\ref{fig:class_imbalance}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\columnwidth]{Figure_2}
+\caption{Class distribution of the target variable \texttt{pha}
+showing extreme imbalance.}
+\label{fig:class_imbalance}
+\end{figure}
+
+\subsection{Missing Value Summary}
+
+Table~\ref{tab:dataset_overview} lists the columns with the most missing data. Three physical property columns---\texttt{diameter}, \texttt{albedo}, and \texttt{diameter\_sigma}---are over 86\% empty, making them unsuitable for median imputation.
+
+\begin{table}[H]
+\centering
+\caption{Dataset Overview --- Missing Values Before Cleaning}
+\label{tab:dataset_overview}
+\begin{tabular}{lrr}
+\toprule
+\textbf{Column} & \textbf{Missing Count} & \textbf{Missing \%} \\
+\midrule
+prefix             & 958,506 & 100.00\% \\
+name               & 936,460 &  97.70\% \\
+albedo             & 823,421 &  85.91\% \\
+diameter\_sigma    & 822,443 &  85.80\% \\
+diameter           & 822,315 &  85.79\% \\
+pha                &  19,921 &   2.08\% \\
+sigma\_* (10 cols) & $\approx$19,922 & 2.08\% \\
+moid               &  19,921 &   2.08\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%% ── IV. Preprocessing Methodology ────────────────
+\section{Preprocessing Methodology}
+
+The preprocessing steps are outlined in Fig.~\ref{fig:workflow}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_1}
+\caption{End-to-end asteroid threat detection pipeline.}
+\label{fig:workflow}
+\end{figure}
+
+\subsection{Unlabelled Row Removal}
+
+We found 19,921 rows missing a \texttt{pha} value. Since these records lack a target label, we removed them before processing. Filling these rows with mode imputation would introduce false data into the training process. After this step, 938,603 labelled records remained.
+
+\subsection{Data Leakage Prevention}
+
+Because NASA classifies an asteroid as potentially hazardous strictly if $H \leq 22$ and $\mathrm{MOID} \leq 0.05\,\mathrm{AU}$, keeping these columns in the dataset allows classifiers to simply reconstruct the rule. This creates inflated accuracy scores that fail when applied to newer asteroids lacking precise MOID measurements.
+
+To fix this, we removed four leakage features: \texttt{moid}, \texttt{moid\_ld} (MOID in lunar distances), \texttt{H} (absolute magnitude), and \texttt{q} (perihelion distance, $q = a(1-e)$, which directly encodes proximity to Earth). We also dropped the \texttt{neo} flag, as Near-Earth Object status is partially derived from the same orbital geometry.
+
+\subsection{Additional Column Removal}
+
+We also removed features lacking predictive value. The physical columns \texttt{diameter}, \texttt{albedo}, and \texttt{diameter\_sigma} were dropped due to their 86\% missingness. We identified five pairs of columns with a perfect Pearson correlation of $r = 1.0$ (such as \texttt{per} and \texttt{per\_y}, which track the same orbital period in different units) and kept only one from each pair. Finally, we removed eight ID and text columns. This left \textbf{938,603 rows and 24 columns}.
+
+\subsection{Missing Value Imputation}
+
+The remaining data contained up to 2.08\% missing values, mostly in orbital uncertainty columns. We imputed numerical columns with the median to handle the heavy-tailed distributions typical of space data, and imputed categorical columns with the mode. 
+
+\subsection{Correlation Analysis and Feature Distributions}
+
+Fig.~\ref{fig:heatmap} shows the Pearson correlation matrix for the numerical features. Expected correlations remained, such as \texttt{a} and \texttt{per} ($r = 0.92$, reflecting Kepler's third law $T^2 \propto a^3$).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_3}
+\caption{Pearson correlation heatmap of numerical orbital
+features after preprocessing.}
+\label{fig:heatmap}
+\end{figure}
+
+Fig.~\ref{fig:distributions} maps the distributions of the Keplerian orbital elements. Because features like the semi-major axis \texttt{a} showed a sharp concentration around the Main Belt (2.6--3.0 AU) with a long tail, we applied StandardScaler to normalize the data.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_4}
+\caption{Distribution histograms of the seven core Keplerian
+orbital elements (values clipped to the 1st--99th percentile).}
+\label{fig:distributions}
+\end{figure}
+
+\subsection{Encoding}
+
+We label-encoded the binary target \texttt{pha} (N $\rightarrow$ 0 and Y $\rightarrow$ 1). The categorical \texttt{class} column contained 13 orbit types, which we converted into binary indicator columns using One-Hot Encoding. This brought our total feature count to 35.
+
+\subsection{Train/Test Split and Standardisation}
+
+We split the dataset 80/20 using stratified sampling, resulting in 750,882 training samples and 187,721 test samples. We fitted StandardScaler strictly on the training set to prevent test data from influencing the scaling parameters, applying the following transformation:
+\begin{equation}
+    z = \frac{x - \mu_j}{\sigma_j}
+    \label{eq:standardise}
+\end{equation}
+Fig.~\ref{fig:scaling} illustrates the scaling effect on feature \texttt{a}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_5}
+\caption{Semi-major axis \texttt{a} before and after
+StandardScaler normalisation.}
+\label{fig:scaling}
+\end{figure}
+
+\subsection{SMOTE Oversampling}
+
+The training set only contained 1,653 positive samples compared to 749,229 negative samples, which would severely bias any standard classifier. To solve this, we applied SMOTE~\cite{chawla2002smote} exclusively to the training set. SMOTE generates synthetic minority data by interpolating between nearby samples:
+\begin{equation}
+    \mathbf{x}_{syn} = \mathbf{x}_i + \lambda \cdot
+    (\mathbf{x}_{nn} - \mathbf{x}_i), \quad \lambda \in [0, 1]
+    \label{eq:smote}
+\end{equation}
+Using a \texttt{sampling\_strategy} of 0.2, we increased the minority class to 149,845 samples. Fig.~\ref{fig:smote} demonstrates how SMOTE improved the model's ability to detect minority cases.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_SMOTE_Impact}
+\caption{SMOTE Impact: Confusion matrix of the Random Forest trained
+without SMOTE (left) and with SMOTE (right).}
+\label{fig:smote}
+\end{figure}
+
+%% ── V. Machine Learning Models ────────────────────
+\section{Machine Learning Models}
+
+\subsection{Algorithm Parameters}
+
+We tested five classical machine learning algorithms. Table~\ref{tab:params} details the specific hyperparameters we used.
+
+\begin{table}[H]
+\centering
+\caption{Algorithm Parameters}
+\label{tab:params}
+\begin{tabular}{p{2.1cm}p{5.4cm}}
+\toprule
+\textbf{Model} & \textbf{Key Parameters} \\
+\midrule
+Logistic Reg.   & C=1.0, max\_iter=1000, solver=lbfgs \\
+Decision Tree   & max\_depth=10, min\_samples\_split=10 \\
+Random Forest   & n\_estimators=100, max\_depth=15, n\_jobs=-1 \\
+KNN             & n\_neighbors=5, metric=Minkowski \\
+Gaussian NB     & var\_smoothing=1e-9 (default) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Time Analysis}
+
+We tracked training times using 20\% and 80\% chunks of the data, as shown in Table~\ref{tab:timing}. Gaussian Naive Bayes processed the fastest, while the Random Forest displayed standard linear scaling.
+
+\begin{table}[H]
+\centering
+\caption{Training Time at 20\% and 80\% Data Size}
+\label{tab:timing}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Model} & \textbf{20\% (s)} & \textbf{80\% (s)} & \textbf{1 Rec (ms)} \\
+\midrule
+Logistic Reg.  & 0.088 & 0.232 & $<$0.001 \\
+Decision Tree  & 0.241 & 1.053 & $<$0.001 \\
+Random Forest  & 0.627 & 2.031 & 34.69    \\
+KNN            & 2.466 & 0.073 & 6.00     \\
+Gaussian NB    & 0.013 & 0.047 & $<$0.001 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Metrics}
+
+Because 99.78\% of the data falls into the negative class, standard accuracy is not a helpful metric here. Instead, we measured performance using Precision, Recall, F1-Score, and AUC:
+
+\begin{equation}
+    \mathrm{Precision} = \frac{TP}{TP + FP}
+    \label{eq:precision}
+\end{equation}
+\begin{equation}
+    \mathrm{Recall} = \frac{TP}{TP + FN}
+    \label{eq:recall}
+\end{equation}
+\begin{equation}
+    F_1 = 2 \cdot \frac{\mathrm{Precision} \times \mathrm{Recall}}
+    {\mathrm{Precision} + \mathrm{Recall}}
+    \label{eq:f1}
+\end{equation}
+
+In planetary defense, Recall is the priority. Generating a false positive (flagging a safe asteroid) simply requires a follow-up observation, whereas a false negative (missing a hazardous asteroid) is catastrophic.
+
+\subsection{Results}
+
+Table~\ref{tab:ml_results} shows how the five models performed on the test set. 
+
+\begin{table}[H]
+\centering
+\caption{ML Model Evaluation Results on Test Set}
+\label{tab:ml_results}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Model} & \textbf{Acc} & \textbf{Prec} & \textbf{Rec} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+Logistic Reg.  & 0.9817 & 0.1055 & 0.9806 & 0.1905 & 0.9950 \\
+Decision Tree  & 0.9923 & 0.2126 & 0.9322 & 0.3462 & 0.9711 \\
+Random Forest  & \textbf{0.9945} & \textbf{0.2744} & 0.9201 & \textbf{0.4227} & \textbf{0.9979} \\
+KNN            & 0.9803 & 0.0997 & 0.9903 & 0.1811 & 0.9925 \\
+Gaussian NB    & 0.9777 & 0.0895 & \textbf{0.9952} & 0.1642 & 0.9876 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Random Forest achieved the highest F1-Score (0.4227) and AUC (0.9979). Fig.~\ref{fig:cm_ml} details the specific confusion matrices.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_12}
+\caption{Confusion matrices for all 5 ML models on the
+held-out test set.}
+\label{fig:cm_ml}
+\end{figure}
+
+\subsection{Feature Importance and Selection}
+
+According to the Random Forest model (Fig.~\ref{fig:importance}), eccentricity (\texttt{e}, importance = 0.227) and Apollo orbit membership (\texttt{class\_APO}, importance = 0.200) were the strongest predictors. This makes physical sense, as Apollo asteroids cross Earth's orbit by definition, and high eccentricity pulls orbital paths into the inner solar system.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_RF_Importance}
+\caption{Top 10 feature importances from the Random Forest classifier.}
+\label{fig:importance}
+\end{figure}
+
+We also tested a reduced feature set using \texttt{SelectKBest} with the ANOVA F-statistic to isolate the top 10 features. Table~\ref{tab:fs} shows that the full 35-feature model slightly outperformed the reduced model, meaning the other orbital elements still provided useful data.
+
+\begin{table}[H]
+\centering
+\caption{Feature Selection Comparison --- Random Forest}
+\label{tab:fs}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Configuration} & \textbf{Acc} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+All 35 features  & \textbf{0.9945} & \textbf{0.4227} & \textbf{0.9979} \\
+Top 10 features  & 0.9901          & 0.2941          & 0.9962          \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%% ── VI. Deep Learning Models ──────────────────────
+\section{Deep Learning Models}
+
+\subsection{Architectural Design and Choices}
+
+We built three Artificial Neural Network (ANN) architectures using TensorFlow/Keras~\cite{tensorflow2015}, compiled with the Adam optimiser~\cite{kingma2014} and binary cross-entropy loss. We applied Rectified Linear Unit (ReLU) activation to the hidden layers to prevent vanishing gradients, and used a sigmoid activation for the final output layer to calculate probability.
+
+The binary cross-entropy loss formula is:
+\begin{equation}
+    \mathcal{L} = -\frac{1}{N} \sum_{i=1}^{N}
+    \left[ y_i \log\hat{y}_i + (1{-}y_i) \log(1{-}\hat{y}_i) \right]
+    \label{eq:bce}
+\end{equation}
+
+\subsection{Model Architectures}
+
+\textbf{Model 1 --- Baseline ANN.} A single 64-neuron hidden layer to establish a baseline.
+$$\text{Input}(35) \to \text{Dense}(64,\,\text{ReLU})
+  \to \text{Dense}(1,\,\text{Sigmoid})$$
+
+\textbf{Model 2 --- Deeper ANN.} Three hidden layers (128, 64, 32) to capture more complex orbital interactions.
+$$\text{Input}(35) \to 128 \to 64 \to 32
+  \to \text{Dense}(1,\,\text{Sigmoid})$$
+
+\textbf{Model 3 --- Enhanced ANN.} We added Dropout layers ($p=0.3$) after each hidden layer to reduce overfitting, and included an EarlyStopping callback (patience = 5) to stop training when validation loss stopped improving. The model halted at epoch 44.
+
+\subsection{Training Dynamics}
+
+Fig.~\ref{fig:training} graphs the accuracy and loss curves for Model 3. The tight alignment between the training and validation lines indicates that the Dropout and EarlyStopping configurations successfully prevented overfitting.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_6}
+\caption{Training vs.\ validation accuracy and loss for
+Model 3 (Enhanced ANN with Dropout and EarlyStopping).}
+\label{fig:training}
+\end{figure}
+
+\subsection{Deep Learning Evaluation}
+
+Table~\ref{tab:dl_results} shows the performance of the ANNs. The Enhanced model achieved the highest AUC (0.9963). Fig.~\ref{fig:cm_dl} displays their confusion matrices.
+
+\begin{table}[H]
+\centering
+\caption{Deep Learning Model Evaluation Results}
+\label{tab:dl_results}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Model} & \textbf{Acc} & \textbf{Prec} & \textbf{Rec} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+ANN Baseline & 0.9867 & 0.1398 & 0.9831 & 0.2447 & 0.9961 \\
+ANN Deeper   & 0.9910 & 0.1853 & 0.9128 & 0.3081 & 0.9962 \\
+ANN Enhanced & 0.9910 & 0.1844 & 0.8983 & \textbf{0.3060} & \textbf{0.9963} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_12b}
+\caption{Confusion matrices for all 3 deep learning models on the
+test set.}
+\label{fig:cm_dl}
+\end{figure}
+
+%% ── VII. Comparative Results ──────────────────────
+\section{Comparative Results}
+
+\subsection{Full Model Comparison}
+
+Table~\ref{tab:full_comparison} ranks all eight tested models by AUC. The Random Forest performed the best overall, beating the neural networks. This aligns with standard machine learning observations where tree-based algorithms tend to be more effective on structured tabular data, while deep learning excels in unstructured formats~\cite{grinsztajn2022}.
+
+\begin{table}[H]
+\centering
+\caption{Full Comparison --- All 8 Models on Test Set}
+\label{tab:full_comparison}
+\begin{tabular}{llrrrrr}
+\toprule
+\textbf{Type} & \textbf{Model} & \textbf{Acc} & \textbf{Prec} & \textbf{Rec} & \textbf{F1} & \textbf{AUC} \\
+\midrule
+ML & Random Forest   & 0.9945 & 0.2744 & 0.9201 & \textbf{0.4227} & \textbf{0.9979} \\
+DL & ANN Enhanced    & 0.9910 & 0.1844 & 0.8983 & 0.3060 & 0.9963 \\
+DL & ANN Deeper      & 0.9910 & 0.1853 & 0.9128 & 0.3081 & 0.9962 \\
+DL & ANN Baseline    & 0.9867 & 0.1398 & 0.9831 & 0.2447 & 0.9961 \\
+ML & Logistic Reg.   & 0.9817 & 0.1055 & 0.9806 & 0.1905 & 0.9950 \\
+ML & KNN             & 0.9803 & 0.0997 & 0.9903 & 0.1811 & 0.9925 \\
+ML & Gaussian NB     & 0.9777 & 0.0895 & 0.9952 & 0.1642 & 0.9876 \\
+ML & Decision Tree   & 0.9923 & 0.2126 & 0.9322 & 0.3462 & 0.9711 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{ROC Curves}
+
+Fig.~\ref{fig:roc} visualizes the ROC curves for all models. All eight achieved an AUC greater than 0.97, clustering tightly in the top left corner of the plot.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{Figure_11}
+\caption{ROC curves for all 8 models. Solid lines = ML
+models; dashed lines = DL models.}
+\label{fig:roc}
+\end{figure}
+
+%% ── VIII. GUI Application ─────────────────────────
+\section{Interactive GUI Application}
+
+We built an interactive web interface using the Streamlit framework~\cite{streamlit2019}. When launched, the application loads the saved Random Forest model and StandardScaler into memory. We used Streamlit's \texttt{@st.cache\_resource} tool to ensure these files load only once per session, which keeps prediction speeds extremely fast.
+
+Users can interact with the app via a sidebar containing sliders for the top five orbital features: eccentricity (\texttt{e}), mean motion (\texttt{n}), semi-major axis (\texttt{a}), inclination (\texttt{i}), and orbital period (\texttt{per}). After adjusting the sliders and selecting an orbit class, clicking the run button scales the inputs and processes them through the Random Forest model. The app responds with either a green "Safe" confirmation or a red "Hazardous" warning, alongside a visual probability bar.
+
+%% ── IX. Conclusion ────────────────────────────────
+\section{Conclusion}
+
+We outline the following main conclusions from our pipeline testing on the NASA Small-Body dataset. First, it is necessary to actively drop rule-derived features from the data to prevent leakage before training. Second, the massive class imbalance (0.22\% positive rate) renders standard accuracy a poor metric, meaning oversampling techniques like SMOTE and recall-focused evaluations are necessary. Third, a Random Forest classifier successfully identified 380 of 413 hazardous test asteroids (Recall = 0.9201) relying purely on raw orbital physics. Fourth, while the deep learning ANNs performed well (AUC 0.9961--0.9963), they did not surpass the tree-based ensembles on this specific tabular format. Finally, eccentricity and Apollo orbit membership emerged as the clearest hazard predictors, aligning with basic orbital mechanics.
+
+Future iterations of this project could involve testing gradient boosting frameworks like XGBoost or LightGBM, and incorporating time-series orbital uncertainty data to help flag asteroids that might drift into hazardous orbits over time.
+
+%% ── References ────────────────────────────────────
+\begin{thebibliography}{00}
+
+\bibitem{nasa_sbdb}
+NASA Jet Propulsion Laboratory,
+``Small-Body Database (SBDB),'' [Online].
+Available: \url{https://ssd.jpl.nasa.gov/tools/sbdb_query.html}
+
+\bibitem{chawla2002smote}
+N.~V. Chawla, K.~W. Bowyer, L.~O. Hall, and W.~P. Kegelmeyer,
+``SMOTE: Synthetic Minority Over-sampling Technique,''
+\textit{J. Artif. Intell. Res.}, vol.~16, pp.~321--357, 2002.
+
+\bibitem{tensorflow2015}
+M.~Abadi \textit{et al.},
+``TensorFlow: Large-Scale Machine Learning on Heterogeneous Systems,''
+2015. [Online]. Available: \url{https://www.tensorflow.org}
+
+\bibitem{kingma2014}
+D.~P. Kingma and J.~Ba,
+``Adam: A Method for Stochastic Optimization,''
+\textit{Proc. ICLR}, 2015.
+
+\bibitem{streamlit2019}
+Streamlit Inc.,
+``Streamlit: The fastest way to build and share data apps,''
+[Online]. Available: \url{https://streamlit.io}
+
+\bibitem{grinsztajn2022}
+L.~Grinsztajn, E.~Oyallon, and G.~Varoquaux,
+``Why tree-based models still outperform deep learning on tabular data,''
+\textit{Adv. Neural Inf. Process. Syst.}, vol.~35, 2022.
+
+\bibitem{breiman2001}
+L.~Breiman, ``Random Forests,''
+\textit{Mach. Learn.}, vol.~45, no.~1, pp.~5--32, 2001.
+
+\bibitem{odewahn1992}
+S.~C. Odewahn, E.~B. Stockwell, R.~L. Pennington, R.~M. Humphreys,
+and W.~A. Zumach,
+``Automated star/galaxy discrimination with neural networks,''
+\textit{Astron. J.}, vol.~103, pp.~318--331, 1992.
+
+\bibitem{ball2010}
+N.~M. Ball and R.~J. Brunner,
+``Data mining and machine learning in astronomy,''
+\textit{Int. J. Mod. Phys. D}, vol.~19, no.~7, pp.~1049--1106, 2010.
+
+\bibitem{carruba2016}
+V.~Carruba, S.~Aljbaae, R.~C. Domingos, and B.~Novaes,
+``Machine learning and asteroid families,''
+\textit{Mon. Not. R. Astron. Soc.}, vol.~460, pp.~1094--1102, 2016.
+
+\bibitem{duev2019}
+D.~A. Duev \textit{et al.},
+``Real-bogus classification for the Zwicky Transient Facility,''
+\textit{Mon. Not. R. Astron. Soc.}, vol.~489, pp.~3582--3590, 2019.
+
+\end{thebibliography}
+
+\end{document}
